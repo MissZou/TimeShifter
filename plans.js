@@ -1,7 +1,3 @@
-const SUPABASE_URL = "https://jtnxxcjsmxlpzptybral.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0bnh4Y2pzbXhscHpwdHlicmFsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUzNzM3ODUsImV4cCI6MjA5MDk0OTc4NX0.Aj0w5aJx9G-NDP7nVhIWwWdnF3toBC-LN17AsnzhZHM";
-const CLOUD_SYNC_KEY = "test-001";
-
 const plansStatus = document.getElementById("plans-status");
 const plansList = document.getElementById("plans-list");
 const backHomeButton = document.getElementById("back-home");
@@ -18,7 +14,7 @@ function bootstrapPlansPage() {
   refreshPlansButton.addEventListener("click", loadPlans);
 
   try {
-    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    supabaseClient = createSupabaseClient();
     loadPlans();
   } catch (error) {
     plansStatus.textContent = "云端连接失败：" + error.message;
@@ -51,62 +47,46 @@ async function loadPlans() {
     return;
   }
 
-  plansStatus.innerHTML = "";
-  const badge = document.createElement("span");
-  badge.className = "plan-count-badge";
-  badge.textContent = `共 ${data.length} 份计划`;
-  plansStatus.append(badge);
+  plansStatus.replaceChildren(
+    createElement("span", "plan-count-badge", `共 ${data.length} 份计划`)
+  );
 
   const fragments = data.map((item, index) => createPlanCard(item, index));
   plansList.replaceChildren(...fragments);
 }
 
 function renderEmpty(title, description) {
-  plansList.replaceChildren();
-  const box = document.createElement("div");
-  box.className = "plans-empty";
+  const box = createElement("div", "plans-empty");
   box.innerHTML = `
     <div class="plans-empty-icon">✈</div>
     <p class="plans-empty-text"><strong>${title}</strong><br>${description}</p>
   `;
-  plansList.append(box);
+  plansList.replaceChildren(box);
 }
 
 function createPlanCard(item, index) {
-  const card = document.createElement("article");
-  card.className = "plan-item";
+  const card = createElement("article", "plan-item");
   card.style.animationDelay = `${index * 60}ms`;
 
-  const top = document.createElement("div");
-  top.className = "plan-item-top";
-
-  const header = document.createElement("div");
-  header.className = "plan-item-header";
-
-  const title = document.createElement("h3");
-  title.className = "plan-item-title";
-  title.textContent = item.title || "未命名计划";
-
-  const date = document.createElement("span");
-  date.className = "plan-item-date";
-  date.textContent = formatDate(item.created_at);
-
-  header.append(title, date);
+  const top = createElement("div", "plan-item-top");
+  const header = createElement("div", "plan-item-header");
+  header.append(
+    createElement("h3", "plan-item-title", item.title || "未命名计划"),
+    createElement("span", "plan-item-date", formatDate(item.created_at))
+  );
   top.append(header);
 
   const meta = item.meta && typeof item.meta === "object" ? item.meta : {};
 
   if (meta.originTimezone || meta.destinationTimezone) {
-    const route = document.createElement("div");
-    route.className = "plan-item-route";
-    const originCity = timezoneCityLabel(meta.originTimezone);
-    const destCity = timezoneCityLabel(meta.destinationTimezone);
+    const route = createElement("div", "plan-item-route");
+    const originCity = timezoneCityLabel(meta.originTimezone, "未知");
+    const destCity = timezoneCityLabel(meta.destinationTimezone, "未知");
     route.innerHTML = `<span>${originCity}</span><span class="plan-item-route-arrow">→</span><span>${destCity}</span>`;
     top.append(route);
   }
 
-  const pills = document.createElement("div");
-  pills.className = "plan-item-grid";
+  const pills = createElement("div", "plan-item-grid");
 
   const directionPill = createPill("方向", formatDirection(meta.direction), getDirectionIcon(meta.direction));
   directionPill.classList.add("pill-direction");
@@ -117,25 +97,14 @@ function createPlanCard(item, index) {
     createPill("恢复", formatDays(meta.recoveryDays), "🔄")
   );
 
-  const content = document.createElement("pre");
-  content.className = "plan-item-content";
-  content.textContent = simplifyContent(item.content || "");
+  const content = createElement("pre", "plan-item-content", simplifyContent(item.content || ""));
 
   card.append(top, pills, content);
   return card;
 }
 
-function timezoneCityLabel(zone) {
-  if (!zone) return "未知";
-  const parts = zone.split("/");
-  const city = parts[parts.length - 1] || zone;
-  return city.replaceAll("_", " ");
-}
-
 function getDirectionIcon(direction) {
-  if (direction === "east") return "🧭";
-  if (direction === "west") return "🧭";
-  return "—";
+  return direction === "east" || direction === "west" ? "🧭" : "—";
 }
 
 function formatDate(raw) {
@@ -150,11 +119,9 @@ function formatDate(raw) {
   const diffMs = now.getTime() - date.getTime();
   const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 
-  if (diffDays === 0) {
-    return "今天 " + date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-  }
-  if (diffDays === 1) {
-    return "昨天 " + date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (diffDays === 0 || diffDays === 1) {
+    const timeText = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    return `${diffDays === 0 ? "今天" : "昨天"} ${timeText}`;
   }
   if (diffDays < 7) {
     return `${diffDays} 天前`;
@@ -163,13 +130,11 @@ function formatDate(raw) {
 }
 
 function createPill(label, value, icon) {
-  const node = document.createElement("div");
-  node.className = "plan-pill";
-  const k = document.createElement("span");
-  k.textContent = label;
-  const v = document.createElement("strong");
-  v.textContent = icon ? `${icon} ${value}` : value;
-  node.append(k, v);
+  const node = createElement("div", "plan-pill");
+  node.append(
+    createElement("span", null, label),
+    createElement("strong", null, icon ? `${icon} ${value}` : value)
+  );
   return node;
 }
 

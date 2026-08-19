@@ -1,9 +1,6 @@
 const STORAGE_KEY = "timeshifter-web-plan";
 const DEFAULT_WAKE = "07:00";
 const DEFAULT_SLEEP = "23:00";
-const SUPABASE_URL = "https://jtnxxcjsmxlpzptybral.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0bnh4Y2pzbXhscHpwdHlicmFsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUzNzM3ODUsImV4cCI6MjA5MDk0OTc4NX0.Aj0w5aJx9G-NDP7nVhIWwWdnF3toBC-LN17AsnzhZHM";
-const CLOUD_SYNC_KEY = "test-001";
 
 const form = document.getElementById("planner-form");
 const originSelect = document.getElementById("origin-timezone");
@@ -45,7 +42,7 @@ function bootstrap() {
 
 function initSupabase() {
   try {
-    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    supabaseClient = createSupabaseClient();
     cloudStatus.textContent = "已连接云端。";
   } catch (error) {
     cloudStatus.textContent = "云端连接失败：" + error.message;
@@ -153,9 +150,8 @@ function pickDefaultDestination(originZone, availableZones) {
 }
 
 function buildTimezoneOption(zone, selected) {
-  const option = document.createElement("option");
+  const option = createElement("option", null, zone.replaceAll("_", " "));
   option.value = zone;
-  option.textContent = zone.replaceAll("_", " ");
   option.selected = selected;
   return option;
 }
@@ -363,14 +359,14 @@ function buildPlan(input) {
       zone,
       bedtime: minutesToTime(displayedBedtime),
       wakeTime: minutesToTime(displayedWake),
-      sleepCore: normalizedSleep.sleep ? formatWindow(...normalizedSleep.sleep) : "不建议",
-      nap: normalizedSleep.nap ? formatWindow(...normalizedSleep.nap) : "不建议",
-      napIfTired: normalizedSleep.napIfTired ? formatWindow(...normalizedSleep.napIfTired) : "按需",
-      lightBright: normalizedLight.bright ? formatWindow(...normalizedLight.bright) : "不建议",
-      lightSome: normalizedLight.some ? formatWindow(...normalizedLight.some) : "不建议",
-      lightAvoid: normalizedLight.avoid ? formatWindow(...normalizedLight.avoid) : "不建议",
-      caffeineUse: normalizedCaffeine.use ? formatWindow(...normalizedCaffeine.use) : "不建议",
-      caffeineAvoid: normalizedCaffeine.avoid ? formatWindow(...normalizedCaffeine.avoid) : "不建议",
+      sleepCore: formatWindowOr(normalizedSleep.sleep),
+      nap: formatWindowOr(normalizedSleep.nap),
+      napIfTired: formatWindowOr(normalizedSleep.napIfTired, "按需"),
+      lightBright: formatWindowOr(normalizedLight.bright),
+      lightSome: formatWindowOr(normalizedLight.some),
+      lightAvoid: formatWindowOr(normalizedLight.avoid),
+      caffeineUse: formatWindowOr(normalizedCaffeine.use),
+      caffeineAvoid: formatWindowOr(normalizedCaffeine.avoid),
       melatonin: input.melatoninOk
         ? formatMelatonin(direction, displayedBedtime)
         : "未启用",
@@ -477,78 +473,111 @@ function renderTimeline(plan) {
   timeline.append(buildContinuousTimeline(days, summary));
 }
 
+const PILL_META = {
+  "找光": { kind: "pill-light-seek", icon: "☀" },
+  "强光": { kind: "pill-light-seek", icon: "☀" },
+  "一般光照": { kind: "pill-light-seek-soft", icon: "◐" },
+  "避光": { kind: "pill-light-avoid", icon: "☾" },
+  "咖啡因": { kind: "pill-caffeine", icon: "☕" },
+  "使用咖啡因": { kind: "pill-caffeine", icon: "☕" },
+  "避免咖啡因": { kind: "pill-caffeine-avoid", icon: "⊘" },
+  "小睡": { kind: "pill-nap", icon: "◒" },
+  "疲劳可小睡": { kind: "pill-nap-soft", icon: "◔" },
+  "入睡": { kind: "pill-sleep", icon: "☾" },
+  "褪黑素": { kind: "pill-melatonin", icon: "◌" },
+};
+
+const FALLBACK_PILL_META = { kind: "pill-wake", icon: "☀" };
+
+const TRACK_SEGMENTS = [
+  {
+    field: "sleepCore",
+    className: "segment-sleep",
+    label: "入睡",
+    range: (day) => ({ start: toMinutes(day.bedtime), end: toMinutes(day.wakeTime) }),
+    details: (day) => `${day.label} ${day.title}：主睡眠窗口 ${day.bedtime} 入睡，${day.wakeTime} 起床。`,
+  },
+  {
+    field: "lightBright",
+    className: "segment-light-seek-bright",
+    label: "强光",
+    details: (day) => `${day.label} ${day.title}：建议在 ${day.lightBright} 接受高照度光照。`,
+  },
+  {
+    field: "lightSome",
+    className: "segment-light-seek-soft",
+    label: "一般光照",
+    details: (day) => `${day.label} ${day.title}：建议在 ${day.lightSome} 接受中等强度自然光。`,
+  },
+  {
+    field: "lightAvoid",
+    className: "segment-light-avoid",
+    label: "避光",
+    details: (day) => `${day.label} ${day.title}：建议在 ${day.lightAvoid} 避免强光与高亮屏幕刺激。`,
+  },
+  {
+    field: "caffeineUse",
+    className: "segment-caffeine-use",
+    label: "使用咖啡因",
+    details: (day) => `${day.label} ${day.title}：建议在 ${day.caffeineUse} 使用咖啡因。`,
+  },
+  {
+    field: "caffeineAvoid",
+    className: "segment-caffeine-avoid",
+    label: "避免咖啡因",
+    details: (day) => `${day.label} ${day.title}：在 ${day.caffeineAvoid} 避免摄入咖啡因。`,
+  },
+  {
+    field: "nap",
+    className: "segment-nap",
+    label: "小睡",
+    details: (day) => `${day.label} ${day.title}：建议短时小睡窗口 ${day.nap}。`,
+  },
+  {
+    field: "napIfTired",
+    className: "segment-nap-soft",
+    label: "疲劳可小睡",
+    details: (day) => `${day.label} ${day.title}：若困倦明显，可在 ${day.napIfTired} 内短睡并及时醒来。`,
+  },
+  {
+    field: "melatonin",
+    className: "segment-melatonin",
+    label: "褪黑素",
+    details: (day) => `${day.label} ${day.title}：如使用褪黑素，建议时间 ${day.melatonin}。`,
+  },
+];
+
 function getPillMeta(label) {
-  if (label === "找光") {
-    return { kind: "pill-light-seek", icon: "☀" };
-  }
-  if (label === "强光") {
-    return { kind: "pill-light-seek", icon: "☀" };
-  }
-  if (label === "一般光照") {
-    return { kind: "pill-light-seek-soft", icon: "◐" };
-  }
-  if (label === "避光") {
-    return { kind: "pill-light-avoid", icon: "☾" };
-  }
-  if (label === "咖啡因") {
-    return { kind: "pill-caffeine", icon: "☕" };
-  }
-  if (label === "使用咖啡因") {
-    return { kind: "pill-caffeine", icon: "☕" };
-  }
-  if (label === "避免咖啡因") {
-    return { kind: "pill-caffeine-avoid", icon: "⊘" };
-  }
-  if (label === "小睡") {
-    return { kind: "pill-nap", icon: "◒" };
-  }
-  if (label === "疲劳可小睡") {
-    return { kind: "pill-nap-soft", icon: "◔" };
-  }
-  if (label === "入睡") {
-    return { kind: "pill-sleep", icon: "☾" };
-  }
-  if (label === "褪黑素") {
-    return { kind: "pill-melatonin", icon: "◌" };
-  }
-  return { kind: "pill-wake", icon: "☀" };
+  return PILL_META[label] || FALLBACK_PILL_META;
+}
+
+function buildDisplayOptions(day, summary) {
+  return {
+    isDepartureDay: day.label === "D0",
+    departureMinute: summary.departureOriginTime
+      ? toMinutes(summary.departureOriginTime)
+      : null,
+    timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
+  };
 }
 
 function buildContinuousTimeline(days, summary) {
-  const board = document.createElement("section");
-  board.className = "continuous-board";
-  const title = document.createElement("h4");
-  title.className = "track-title";
-  title.textContent = "连续轨道（每天等高，24:00 与下一天 00:00 连续）";
+  const board = createElement("section", "continuous-board");
+  const title = createElement("h4", "track-title", "连续轨道（每天等高，24:00 与下一天 00:00 连续）");
 
-  const track = document.createElement("div");
-  track.className = "continuous-track";
-
-  const labels = document.createElement("div");
-  labels.className = "track-hours";
-  const labelsRight = document.createElement("div");
-  labelsRight.className = "track-hours track-hours-right";
-
-  const rail = document.createElement("div");
-  rail.className = "continuous-rail";
-  const content = document.createElement("div");
-  content.className = "continuous-layout";
-  const left = document.createElement("div");
-  left.className = "continuous-left";
-  const panel = document.createElement("aside");
-  panel.className = "timeline-detail-panel";
-  const panelTag = document.createElement("p");
-  panelTag.className = "detail-tag";
-  const panelHeader = document.createElement("div");
-  panelHeader.className = "detail-header";
-  const panelTitle = document.createElement("h5");
-  panelTitle.className = "detail-title";
-  const panelSource = document.createElement("span");
-  panelSource.className = "detail-source";
-  const panelBody = document.createElement("p");
-  panelBody.className = "detail-body";
-  const panelList = document.createElement("ul");
-  panelList.className = "detail-list";
+  const track = createElement("div", "continuous-track");
+  const labels = createElement("div", "track-hours");
+  const labelsRight = createElement("div", "track-hours track-hours-right");
+  const rail = createElement("div", "continuous-rail");
+  const content = createElement("div", "continuous-layout");
+  const left = createElement("div", "continuous-left");
+  const panel = createElement("aside", "timeline-detail-panel");
+  const panelTag = createElement("p", "detail-tag");
+  const panelHeader = createElement("div", "detail-header");
+  const panelTitle = createElement("h5", "detail-title");
+  const panelSource = createElement("span", "detail-source");
+  const panelBody = createElement("p", "detail-body");
+  const panelList = createElement("ul", "detail-list");
   panelHeader.append(panelTitle, panelSource);
   panel.append(panelTag, panelHeader, panelBody, panelList);
 
@@ -565,12 +594,7 @@ function buildContinuousTimeline(days, summary) {
     panelSource.textContent = "日建议";
     panelTitle.textContent = day.title;
     panelBody.textContent = `今日关键节律窗口：起床 ${day.wakeTime}，入睡 ${day.bedtime}。`;
-    panelList.replaceChildren();
-    day.notes.forEach((note) => {
-      const item = document.createElement("li");
-      item.textContent = note;
-      panelList.append(item);
-    });
+    renderTextList(panelList, day.notes);
   };
 
   const showBlockDetail = ({ day, label, value, details, crossesDay }) => {
@@ -578,17 +602,11 @@ function buildContinuousTimeline(days, summary) {
     panelSource.textContent = "块建议";
     panelTitle.textContent = `${label} · ${value}${crossesDay ? "（跨天）" : ""}`;
     panelBody.textContent = details;
-    panelList.replaceChildren();
-    const hints = [
+    renderTextList(panelList, [
       `日期：${day.title}`,
       `建议窗口：${value}`,
       crossesDay ? "该窗口跨越当天与次日，请连续执行。" : "该窗口在当日内完成。",
-    ];
-    hints.forEach((text) => {
-      const item = document.createElement("li");
-      item.textContent = text;
-      panelList.append(item);
-    });
+    ]);
   };
 
   const setActive = (element) => {
@@ -597,270 +615,42 @@ function buildContinuousTimeline(days, summary) {
   };
 
   days.forEach((day, dayIndex) => {
+    const displayOptions = buildDisplayOptions(day, summary);
     const dayButton = appendDayDivider(rail, day, dayIndex, dayHeight, summary);
-    appendDayHourLabels(labels, dayIndex, dayHeight, {
-      isDepartureDay: day.label === "D0",
-      departureMinute: summary.departureOriginTime
-        ? toMinutes(summary.departureOriginTime)
-        : null,
-      timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-    });
-    appendDayHourLabels(labelsRight, dayIndex, dayHeight, {
-      isDepartureDay: day.label === "D0",
-      departureMinute: summary.departureOriginTime
-        ? toMinutes(summary.departureOriginTime)
-        : null,
-      timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-    });
+    appendDayHourLabels(labels, dayIndex, dayHeight, displayOptions);
+    appendDayHourLabels(labelsRight, dayIndex, dayHeight, displayOptions);
     dayButton.addEventListener("click", () => {
       setActive(dayButton);
       showDayDetail(day);
     });
     interactiveItems.push(dayButton);
 
-    appendTrackWindow({
-      parent: rail,
-      className: "segment-sleep",
-      label: "入睡",
-      value: day.sleepCore,
-      start: toMinutes(day.bedtime),
-      end: toMinutes(day.wakeTime),
-      dayIndex,
-      dayHeight,
-      details: `${day.label} ${day.title}：主睡眠窗口 ${day.bedtime} 入睡，${day.wakeTime} 起床。`,
-      displayOptions: {
-        isDepartureDay: day.label === "D0",
-        departureMinute: summary.departureOriginTime
-          ? toMinutes(summary.departureOriginTime)
-          : null,
-        timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-      },
-      onClick: ({ element, crossesDay, value, details }) => {
-        setActive(element);
-        showBlockDetail({ day, label: "入睡", value, details, crossesDay });
-      },
-      interactiveItems,
+    TRACK_SEGMENTS.forEach((segment) => {
+      const range = segment.range ? segment.range(day) : parseWindow(day[segment.field]);
+      if (!range) {
+        return;
+      }
+      appendTrackWindow({
+        parent: rail,
+        className: segment.className,
+        label: segment.label,
+        value: day[segment.field],
+        start: range.start,
+        end: range.end,
+        dayIndex,
+        dayHeight,
+        details: segment.details(day),
+        displayOptions,
+        onClick: ({ element, crossesDay, value, details }) => {
+          setActive(element);
+          showBlockDetail({ day, label: segment.label, value, details, crossesDay });
+        },
+        interactiveItems,
+      });
     });
-
-    const lightBright = parseWindow(day.lightBright);
-    if (lightBright) {
-      appendTrackWindow({
-        parent: rail,
-        className: "segment-light-seek-bright",
-        label: "强光",
-        value: day.lightBright,
-        start: lightBright.start,
-        end: lightBright.end,
-        dayIndex,
-        dayHeight,
-        details: `${day.label} ${day.title}：建议在 ${day.lightBright} 接受高照度光照。`,
-        displayOptions: {
-          isDepartureDay: day.label === "D0",
-          departureMinute: summary.departureOriginTime
-            ? toMinutes(summary.departureOriginTime)
-            : null,
-          timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-        },
-        onClick: ({ element, crossesDay, value, details }) => {
-          setActive(element);
-          showBlockDetail({ day, label: "强光", value, details, crossesDay });
-        },
-        interactiveItems,
-      });
-    }
-
-    const lightSome = parseWindow(day.lightSome);
-    if (lightSome) {
-      appendTrackWindow({
-        parent: rail,
-        className: "segment-light-seek-soft",
-        label: "一般光照",
-        value: day.lightSome,
-        start: lightSome.start,
-        end: lightSome.end,
-        dayIndex,
-        dayHeight,
-        details: `${day.label} ${day.title}：建议在 ${day.lightSome} 接受中等强度自然光。`,
-        displayOptions: {
-          isDepartureDay: day.label === "D0",
-          departureMinute: summary.departureOriginTime
-            ? toMinutes(summary.departureOriginTime)
-            : null,
-          timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-        },
-        onClick: ({ element, crossesDay, value, details }) => {
-          setActive(element);
-          showBlockDetail({ day, label: "一般光照", value, details, crossesDay });
-        },
-        interactiveItems,
-      });
-    }
-
-    const lightAvoid = parseWindow(day.lightAvoid);
-    if (lightAvoid) {
-      appendTrackWindow({
-        parent: rail,
-        className: "segment-light-avoid",
-        label: "避光",
-        value: day.lightAvoid,
-        start: lightAvoid.start,
-        end: lightAvoid.end,
-        dayIndex,
-        dayHeight,
-        details: `${day.label} ${day.title}：建议在 ${day.lightAvoid} 避免强光与高亮屏幕刺激。`,
-        displayOptions: {
-          isDepartureDay: day.label === "D0",
-          departureMinute: summary.departureOriginTime
-            ? toMinutes(summary.departureOriginTime)
-            : null,
-          timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-        },
-        onClick: ({ element, crossesDay, value, details }) => {
-          setActive(element);
-          showBlockDetail({ day, label: "避光", value, details, crossesDay });
-        },
-        interactiveItems,
-      });
-    }
-
-    const caffeineUse = parseWindow(day.caffeineUse);
-    if (caffeineUse) {
-      appendTrackWindow({
-        parent: rail,
-        className: "segment-caffeine-use",
-        label: "使用咖啡因",
-        value: day.caffeineUse,
-        start: caffeineUse.start,
-        end: caffeineUse.end,
-        dayIndex,
-        dayHeight,
-        details: `${day.label} ${day.title}：建议在 ${day.caffeineUse} 使用咖啡因。`,
-        displayOptions: {
-          isDepartureDay: day.label === "D0",
-          departureMinute: summary.departureOriginTime
-            ? toMinutes(summary.departureOriginTime)
-            : null,
-          timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-        },
-        onClick: ({ element, crossesDay, value, details }) => {
-          setActive(element);
-          showBlockDetail({ day, label: "使用咖啡因", value, details, crossesDay });
-        },
-        interactiveItems,
-      });
-    }
-
-    const caffeineAvoid = parseWindow(day.caffeineAvoid);
-    if (caffeineAvoid) {
-      appendTrackWindow({
-        parent: rail,
-        className: "segment-caffeine-avoid",
-        label: "避免咖啡因",
-        value: day.caffeineAvoid,
-        start: caffeineAvoid.start,
-        end: caffeineAvoid.end,
-        dayIndex,
-        dayHeight,
-        details: `${day.label} ${day.title}：在 ${day.caffeineAvoid} 避免摄入咖啡因。`,
-        displayOptions: {
-          isDepartureDay: day.label === "D0",
-          departureMinute: summary.departureOriginTime
-            ? toMinutes(summary.departureOriginTime)
-            : null,
-          timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-        },
-        onClick: ({ element, crossesDay, value, details }) => {
-          setActive(element);
-          showBlockDetail({ day, label: "避免咖啡因", value, details, crossesDay });
-        },
-        interactiveItems,
-      });
-    }
-
-    const nap = parseWindow(day.nap);
-    if (nap) {
-      appendTrackWindow({
-        parent: rail,
-        className: "segment-nap",
-        label: "小睡",
-        value: day.nap,
-        start: nap.start,
-        end: nap.end,
-        dayIndex,
-        dayHeight,
-        details: `${day.label} ${day.title}：建议短时小睡窗口 ${day.nap}。`,
-        displayOptions: {
-          isDepartureDay: day.label === "D0",
-          departureMinute: summary.departureOriginTime
-            ? toMinutes(summary.departureOriginTime)
-            : null,
-          timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-        },
-        onClick: ({ element, crossesDay, value, details }) => {
-          setActive(element);
-          showBlockDetail({ day, label: "小睡", value, details, crossesDay });
-        },
-        interactiveItems,
-      });
-    }
-
-    const napIfTired = parseWindow(day.napIfTired);
-    if (napIfTired) {
-      appendTrackWindow({
-        parent: rail,
-        className: "segment-nap-soft",
-        label: "疲劳可小睡",
-        value: day.napIfTired,
-        start: napIfTired.start,
-        end: napIfTired.end,
-        dayIndex,
-        dayHeight,
-        details: `${day.label} ${day.title}：若困倦明显，可在 ${day.napIfTired} 内短睡并及时醒来。`,
-        displayOptions: {
-          isDepartureDay: day.label === "D0",
-          departureMinute: summary.departureOriginTime
-            ? toMinutes(summary.departureOriginTime)
-            : null,
-          timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-        },
-        onClick: ({ element, crossesDay, value, details }) => {
-          setActive(element);
-          showBlockDetail({ day, label: "疲劳可小睡", value, details, crossesDay });
-        },
-        interactiveItems,
-      });
-    }
-
-    const melatonin = parseWindow(day.melatonin);
-    if (melatonin) {
-      appendTrackWindow({
-        parent: rail,
-        className: "segment-melatonin",
-        label: "褪黑素",
-        value: day.melatonin,
-        start: melatonin.start,
-        end: melatonin.end,
-        dayIndex,
-        dayHeight,
-        details: `${day.label} ${day.title}：如使用褪黑素，建议时间 ${day.melatonin}。`,
-        displayOptions: {
-          isDepartureDay: day.label === "D0",
-          departureMinute: summary.departureOriginTime
-            ? toMinutes(summary.departureOriginTime)
-            : null,
-          timeDifferenceMinutes: Math.round(summary.timeDifferenceHours * 60),
-        },
-        onClick: ({ element, crossesDay, value, details }) => {
-          setActive(element);
-          showBlockDetail({ day, label: "褪黑素", value, details, crossesDay });
-        },
-        interactiveItems,
-      });
-    }
 
     appendTrackMarker(rail, "marker-wake", toMinutes(day.wakeTime), dayIndex, dayHeight, `起床 ${day.wakeTime}`);
     appendTrackMarker(rail, "marker-bed", toMinutes(day.bedtime), dayIndex, dayHeight, `入睡 ${day.bedtime}`);
-
   });
 
   appendDepartureSwitchMarker(rail, days, summary, dayHeight);
@@ -893,14 +683,15 @@ function appendDepartureSwitchMarker(rail, days, summary, dayHeight) {
   const switchMinute = toMinutes(summary.departureOriginTime);
   const y = switchDayIndex * dayHeight + (switchMinute / (24 * 60)) * dayHeight;
 
-  const marker = document.createElement("div");
-  marker.className = "departure-switch-marker";
+  const marker = createElement("div", "departure-switch-marker");
   marker.style.top = `${y}px`;
 
-  const chip = document.createElement("div");
-  chip.className = "departure-switch-chip";
+  const chip = createElement(
+    "div",
+    "departure-switch-chip",
+    `出发后按目的地时间执行 · ${summary.departureAsDestinationLabel}`
+  );
   chip.style.top = `${y}px`;
-  chip.textContent = `出发后按目的地时间执行 · ${summary.departureAsDestinationLabel}`;
 
   rail.append(marker, chip);
 }
@@ -927,21 +718,16 @@ function appendFlightPath(rail, days, summary, dayHeight) {
   }
   const height = Math.max(endY - startY, 16);
 
-  const line = document.createElement("div");
-  line.className = "flight-path-line";
+  const line = createElement("div", "flight-path-line");
   line.style.top = `${startY}px`;
   line.style.height = `${height}px`;
 
-  const startNode = document.createElement("div");
-  startNode.className = "flight-path-node flight-path-start";
+  const startNode = createElement("div", "flight-path-node flight-path-start", "✈");
   startNode.style.top = `${startY}px`;
-  startNode.textContent = "✈";
   startNode.title = `起飞 ${summary.departureOriginTime}`;
 
-  const endNode = document.createElement("div");
-  endNode.className = "flight-path-node flight-path-end";
+  const endNode = createElement("div", "flight-path-node flight-path-end", "✈");
   endNode.style.top = `${endY}px`;
-  endNode.textContent = "✈";
   endNode.title = `落地 ${summary.arrivalDestinationTime}`;
 
   rail.append(line, startNode, endNode);
@@ -960,8 +746,7 @@ function appendDayHourLabels(parent, dayIndex, dayHeight, options = {}) {
       ? wrapMinutes(railMinute + timeDifferenceMinutes)
       : railMinute;
 
-    const item = document.createElement("span");
-    item.className = "track-hour-item";
+    const item = createElement("span", "track-hour-item");
     item.style.top = `${dayIndex * dayHeight + (railMinute / (24 * 60)) * dayHeight}px`;
     item.textContent = minutesToTime(labelMinute);
     parent.append(item);
@@ -970,25 +755,17 @@ function appendDayHourLabels(parent, dayIndex, dayHeight, options = {}) {
 
 function appendDayDivider(parent, day, dayIndex, dayHeight, summary) {
   const top = dayIndex * dayHeight;
-  const header = document.createElement("div");
-  header.className = "day-header-row";
+  const header = createElement("div", "day-header-row");
   header.style.top = `${top}px`;
-
-  const right = document.createElement("span");
-  right.className = "day-zone-clock";
-  right.textContent = buildDayRightMeta(day, summary);
-  header.append(right);
+  header.append(createElement("span", "day-zone-clock", buildDayRightMeta(day, summary)));
   parent.append(header);
 
-  const chip = document.createElement("button");
+  const chip = createElement("button", "day-chip", `${day.label} ${day.title}`);
   chip.type = "button";
-  chip.className = "day-chip";
   chip.style.top = `${top}px`;
-  chip.textContent = `${day.label} ${day.title}`;
   parent.append(chip);
 
-  const line = document.createElement("div");
-  line.className = "day-divider";
+  const line = createElement("div", "day-divider");
   line.style.top = `${top + 24}px`;
   parent.append(line);
   return chip;
@@ -1009,17 +786,13 @@ function buildDayRightMeta(day, summary) {
 }
 
 function parseDayOffset(label) {
-  const match = typeof label === "string" ? label.match(/^D([+-]?\d+)$/) : null;
-  return match ? Number(match[1]) : 0;
+  const offset = matchDayOffset(label);
+  return offset === null ? 0 : offset;
 }
 
-function timezoneCityLabel(zone) {
-  if (!zone) {
-    return "UTC";
-  }
-  const parts = zone.split("/");
-  const city = parts[parts.length - 1] || zone;
-  return city.replaceAll("_", " ");
+function matchDayOffset(label) {
+  const match = typeof label === "string" ? label.match(/^D([+-]?\d+)$/) : null;
+  return match ? Number(match[1]) : null;
 }
 
 function appendTrackWindow({
@@ -1042,9 +815,8 @@ function appendTrackWindow({
 
   ranges.forEach(({ from, to }) => {
     const displayValue = formatWindowBySwitch(value, displayOptions);
-    const segment = document.createElement("button");
+    const segment = createElement("button", `track-pill ${className}`);
     segment.type = "button";
-    segment.className = `track-pill ${className}`;
     if (crossesDay) {
       segment.classList.add("is-cross-day");
     }
@@ -1101,8 +873,7 @@ function formatWindowBySwitch(value, options = {}) {
 }
 
 function appendTrackMarker(parent, className, minute, dayIndex, dayHeight, text) {
-  const marker = document.createElement("div");
-  marker.className = `track-marker ${className}`;
+  const marker = createElement("div", `track-marker ${className}`);
   marker.style.top = `${dayIndex * dayHeight + (wrapMinutes(minute) / (24 * 60)) * dayHeight}px`;
   marker.title = text;
   parent.append(marker);
@@ -1158,6 +929,17 @@ function buildIcsFilename(travelDateText) {
   return `timeshifter-${safeDate}.ics`;
 }
 
+const ICS_WINDOW_EVENTS = [
+  { prefix: "seek", field: "lightBright", label: "找光" },
+  { prefix: "seek-soft", field: "lightSome", label: "See some light" },
+  { prefix: "avoid", field: "lightAvoid", label: "避光" },
+  { prefix: "coffee", field: "caffeineUse", label: "Use caffeine" },
+  { prefix: "coffee-avoid", field: "caffeineAvoid", label: "Avoid caffeine" },
+  { prefix: "nap", field: "nap", label: "Nap" },
+  { prefix: "nap-soft", field: "napIfTired", label: "Nap if you're tired" },
+  { prefix: "melatonin", field: "melatonin", label: "褪黑素窗口" },
+];
+
 function buildIcsCalendar(plan) {
   const nowStamp = toIcsDateTime(new Date());
   const lines = [
@@ -1173,14 +955,6 @@ function buildIcsCalendar(plan) {
     const dateOnly = formatIcsDate(eventDate);
     const wakeDt = combineDateAndTime(eventDate, day.wakeTime);
     const sleepDt = combineDateAndTime(eventDate, day.bedtime);
-    const seek = parseWindow(day.lightBright);
-    const seekSoft = parseWindow(day.lightSome);
-    const avoid = parseWindow(day.lightAvoid);
-    const caffeineUse = parseWindow(day.caffeineUse);
-    const caffeineAvoid = parseWindow(day.caffeineAvoid);
-    const nap = parseWindow(day.nap);
-    const napIfTired = parseWindow(day.napIfTired);
-    const melatonin = parseWindow(day.melatonin);
 
     lines.push(
       ...buildAllDayEvent({
@@ -1218,93 +992,18 @@ function buildIcsCalendar(plan) {
       })
     );
 
-    pushWindowEvent(lines, {
-      prefix: "seek",
-      index,
-      dateOnly,
-      stamp: nowStamp,
-      eventDate,
-      window: seek,
-      label: "找光",
-      raw: day.lightBright,
-      day,
-    });
-    pushWindowEvent(lines, {
-      prefix: "seek-soft",
-      index,
-      dateOnly,
-      stamp: nowStamp,
-      eventDate,
-      window: seekSoft,
-      label: "See some light",
-      raw: day.lightSome,
-      day,
-    });
-    pushWindowEvent(lines, {
-      prefix: "avoid",
-      index,
-      dateOnly,
-      stamp: nowStamp,
-      eventDate,
-      window: avoid,
-      label: "避光",
-      raw: day.lightAvoid,
-      day,
-    });
-    pushWindowEvent(lines, {
-      prefix: "coffee",
-      index,
-      dateOnly,
-      stamp: nowStamp,
-      eventDate,
-      window: caffeineUse,
-      label: "Use caffeine",
-      raw: day.caffeineUse,
-      day,
-    });
-    pushWindowEvent(lines, {
-      prefix: "coffee-avoid",
-      index,
-      dateOnly,
-      stamp: nowStamp,
-      eventDate,
-      window: caffeineAvoid,
-      label: "Avoid caffeine",
-      raw: day.caffeineAvoid,
-      day,
-    });
-    pushWindowEvent(lines, {
-      prefix: "nap",
-      index,
-      dateOnly,
-      stamp: nowStamp,
-      eventDate,
-      window: nap,
-      label: "Nap",
-      raw: day.nap,
-      day,
-    });
-    pushWindowEvent(lines, {
-      prefix: "nap-soft",
-      index,
-      dateOnly,
-      stamp: nowStamp,
-      eventDate,
-      window: napIfTired,
-      label: "Nap if you're tired",
-      raw: day.napIfTired,
-      day,
-    });
-    pushWindowEvent(lines, {
-      prefix: "melatonin",
-      index,
-      dateOnly,
-      stamp: nowStamp,
-      eventDate,
-      window: melatonin,
-      label: "褪黑素窗口",
-      raw: day.melatonin,
-      day,
+    ICS_WINDOW_EVENTS.forEach(({ prefix, field, label }) => {
+      pushWindowEvent(lines, {
+        prefix,
+        index,
+        dateOnly,
+        stamp: nowStamp,
+        eventDate,
+        window: parseWindow(day[field]),
+        label,
+        raw: day[field],
+        day,
+      });
     });
   });
 
@@ -1337,25 +1036,34 @@ function pushWindowEvent(lines, { prefix, index, dateOnly, stamp, eventDate, win
 
 function buildAllDayEvent({ uid, stamp, dateOnly, title, description }) {
   const nextDay = formatIcsDate(addDays(parseIcsDate(dateOnly), 1));
-  return [
-    "BEGIN:VEVENT",
-    `UID:${uid}`,
-    `DTSTAMP:${stamp}`,
-    `DTSTART;VALUE=DATE:${dateOnly}`,
-    `DTEND;VALUE=DATE:${nextDay}`,
-    `SUMMARY:${escapeIcsText(title)}`,
-    `DESCRIPTION:${escapeIcsText(description)}`,
-    "END:VEVENT",
-  ];
+  return buildVEvent({
+    uid,
+    stamp,
+    dtStart: `DTSTART;VALUE=DATE:${dateOnly}`,
+    dtEnd: `DTEND;VALUE=DATE:${nextDay}`,
+    title,
+    description,
+  });
 }
 
 function buildTimedEvent({ uid, stamp, start, end, title, description }) {
+  return buildVEvent({
+    uid,
+    stamp,
+    dtStart: `DTSTART:${toIcsDateTime(start)}`,
+    dtEnd: `DTEND:${toIcsDateTime(end)}`,
+    title,
+    description,
+  });
+}
+
+function buildVEvent({ uid, stamp, dtStart, dtEnd, title, description }) {
   return [
     "BEGIN:VEVENT",
     `UID:${uid}`,
     `DTSTAMP:${stamp}`,
-    `DTSTART:${toIcsDateTime(start)}`,
-    `DTEND:${toIcsDateTime(end)}`,
+    dtStart,
+    dtEnd,
     `SUMMARY:${escapeIcsText(title)}`,
     `DESCRIPTION:${escapeIcsText(description)}`,
     "END:VEVENT",
@@ -1368,12 +1076,8 @@ function getEventDateFromDayLabel(plan, label, index) {
     plan.input.originTimezone
   );
   const base = new Date(departureUtc.getTime());
-  const match = label.match(/^D([+-]?\d+)$/);
-  if (match) {
-    base.setUTCDate(base.getUTCDate() + Number(match[1]));
-    return toLocalDateOnly(base);
-  }
-  base.setUTCDate(base.getUTCDate() + index);
+  const dayOffset = matchDayOffset(label);
+  base.setUTCDate(base.getUTCDate() + (dayOffset === null ? index : dayOffset));
   return toLocalDateOnly(base);
 }
 
@@ -1831,6 +1535,10 @@ function wrapMinutes(value) {
 
 function formatWindow(start, end) {
   return `${minutesToTime(start)} - ${minutesToTime(end)}`;
+}
+
+function formatWindowOr(window, fallback = "不建议") {
+  return window ? formatWindow(window[0], window[1]) : fallback;
 }
 
 function minutesDistance(a, b) {
