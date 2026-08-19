@@ -26,7 +26,9 @@ const dayCardTemplate = document.getElementById("day-card-template");
 let lastRenderedPlan = null;
 let supabaseClient = null;
 
-bootstrap();
+if (document.getElementById("planner-form")) {
+  bootstrap();
+}
 
 function bootstrap() {
   populateTimezones();
@@ -1841,3 +1843,75 @@ function minutesDistance(a, b) {
 function pad(value) {
   return String(value).padStart(2, "0");
 }
+
+globalThis.timeShifterInternals = {
+  buildPlan,
+  restoreSavedPlan,
+  renderPlan,
+  renderSummary,
+  renderTimeline,
+  buildContinuousTimeline,
+  buildDayRightMeta,
+  formatLongDate,
+  formatHm,
+  validateInput,
+  buildCloudPlanPayload,
+  buildIcsCalendar,
+  buildIcsFilename,
+  getEventDateFromDayLabel,
+  getPillMeta,
+  pickDefaultDestination,
+  fallbackTimezones,
+  timezoneCityLabel,
+  parseDayOffset,
+  formatWindowBySwitch,
+  splitWrappedRange,
+  parseWindow,
+  combineDateAndTime,
+  addMinutes,
+  addDays,
+  formatIcsDate,
+  parseIcsDate,
+  toIcsDateTime,
+  escapeIcsText,
+  getLightWindows,
+  getCaffeineWindows,
+  getNapWindows,
+  normalizeLightWindows,
+  normalizeCaffeineWindows,
+  normalizeSleepWindows,
+  toIntervals,
+  subtractWindowByIntervals,
+  subtractIntervalSet,
+  subtractSingleInterval,
+  clampWindowMinimumDuration,
+  minutesSpan,
+  formatMelatonin,
+  getDayNotes,
+  resolvePhase,
+  getDayLabel,
+  formatPlanDate,
+  easeInOut,
+  getChronotypeBias,
+  toDatetimeLocal,
+  zonedDateTimeToUtc,
+  getOffsetMinutes,
+  parseOffset,
+  getDayDifferenceInZone,
+  getZonedDateParts,
+  normalizeHourDifference,
+  getDirection,
+  getDirectionText,
+  toMinutes,
+  minutesToTime,
+  wrapMinutes,
+  formatWindow,
+  minutesDistance,
+  pad,
+  getLastRenderedPlan() {
+    return lastRenderedPlan;
+  },
+  setSupabaseClient(client) {
+    supabaseClient = client;
+  },
+};
