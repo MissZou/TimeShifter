@@ -12,18 +12,49 @@ let supabaseClient = null;
 bootstrapPlansPage();
 
 function bootstrapPlansPage() {
+  const missing = [
+    ["plans-status", plansStatus],
+    ["plans-list", plansList],
+    ["back-home", backHomeButton],
+    ["refresh-plans", refreshPlansButton],
+  ].filter(([, element]) => !element).map(([id]) => id);
+
+  if (missing.length > 0) {
+    console.error(`页面缺少必需元素：${missing.join(", ")}`);
+    return;
+  }
+
   backHomeButton.addEventListener("click", () => {
     window.location.href = "index.html";
   });
-  refreshPlansButton.addEventListener("click", loadPlans);
+  refreshPlansButton.addEventListener("click", () => {
+    loadPlans();
+  });
+
+  if (!window.supabase || typeof window.supabase.createClient !== "function") {
+    console.error("Supabase SDK 未加载，无法读取云端计划。");
+    plansStatus.textContent = "云端脚本未加载，无法读取已保存的计划。";
+    renderEmpty("无法加载", "云端脚本未加载，请检查网络后刷新页面。");
+    return;
+  }
 
   try {
     supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-    loadPlans();
   } catch (error) {
-    plansStatus.textContent = "云端连接失败：" + error.message;
+    console.error("Supabase 初始化失败", error);
+    plansStatus.textContent = "云端连接失败：" + describeError(error);
     renderEmpty("连接失败", "无法连接到云端服务，请稍后重试。");
+    return;
   }
+
+  loadPlans();
+}
+
+function describeError(error) {
+  if (error && typeof error === "object" && typeof error.message === "string" && error.message) {
+    return error.message;
+  }
+  return String(error);
 }
 
 async function loadPlans() {
@@ -34,15 +65,26 @@ async function loadPlans() {
 
   plansStatus.textContent = "正在加载计划列表...";
   plansList.replaceChildren();
+  refreshPlansButton.disabled = true;
 
-  const { data, error } = await supabaseClient
-    .from("plans")
-    .select("id, created_at, title, content, meta")
-    .order("created_at", { ascending: false });
+  let data;
+  try {
+    const response = await supabaseClient
+      .from("plans")
+      .select("id, created_at, title, content, meta")
+      .order("created_at", { ascending: false });
 
-  if (error) {
-    plansStatus.textContent = `加载失败：${error.message}`;
+    if (response.error) {
+      throw new Error(describeError(response.error));
+    }
+    data = response.data;
+  } catch (error) {
+    console.error("加载云端计划失败", error);
+    plansStatus.textContent = `加载失败：${describeError(error)}`;
+    renderEmpty("加载失败", "请检查网络连接后点“刷新列表”重试。");
     return;
+  } finally {
+    refreshPlansButton.disabled = false;
   }
 
   if (!data || data.length === 0) {
@@ -51,14 +93,36 @@ async function loadPlans() {
     return;
   }
 
-  plansStatus.innerHTML = "";
+  const cards = [];
+  let failedCount = 0;
+  data.forEach((item, index) => {
+    try {
+      cards.push(createPlanCard(item, index));
+    } catch (error) {
+      failedCount += 1;
+      console.error(`计划记录渲染失败（id=${item && item.id}）`, error);
+    }
+  });
+
+  plansStatus.replaceChildren();
   const badge = document.createElement("span");
   badge.className = "plan-count-badge";
-  badge.textContent = `共 ${data.length} 份计划`;
+  badge.textContent = `共 ${cards.length} 份计划`;
   plansStatus.append(badge);
 
-  const fragments = data.map((item, index) => createPlanCard(item, index));
-  plansList.replaceChildren(...fragments);
+  if (failedCount > 0) {
+    const warning = document.createElement("span");
+    warning.className = "warning";
+    warning.textContent = ` 有 ${failedCount} 份计划因数据异常无法显示。`;
+    plansStatus.append(warning);
+  }
+
+  if (cards.length === 0) {
+    renderEmpty("无法显示计划", "云端记录格式异常，请检查数据后重试。");
+    return;
+  }
+
+  plansList.replaceChildren(...cards);
 }
 
 function renderEmpty(title, description) {
@@ -142,7 +206,7 @@ function formatDate(raw) {
   if (!raw) {
     return "";
   }
-  const date = new Date(raw);
+  const date = new Date(String(raw));
   if (Number.isNaN(date.getTime())) {
     return raw;
   }
@@ -191,6 +255,6 @@ function formatDays(value) {
 }
 
 function simplifyContent(raw) {
-  const lines = raw.split("\n").filter(Boolean);
+  const lines = String(raw).split("\n").filter(Boolean);
   return lines.join("\n");
 }

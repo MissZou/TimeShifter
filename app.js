@@ -4,6 +4,8 @@ const DEFAULT_SLEEP = "23:00";
 const SUPABASE_URL = "https://jtnxxcjsmxlpzptybral.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0bnh4Y2pzbXhscHpwdHlicmFsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUzNzM3ODUsImV4cCI6MjA5MDk0OTc4NX0.Aj0w5aJx9G-NDP7nVhIWwWdnF3toBC-LN17AsnzhZHM";
 const CLOUD_SYNC_KEY = "test-001";
+const TIME_PATTERN = /^\d{1,2}:\d{2}$/;
+const DATETIME_LOCAL_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{1,2}:\d{2}(:\d{2})?$/;
 
 const form = document.getElementById("planner-form");
 const originSelect = document.getElementById("origin-timezone");
@@ -22,13 +24,25 @@ const exportCalendarButton = document.getElementById("export-calendar");
 const savePlanButton = document.getElementById("save-plan");
 const viewAllPlansButton = document.getElementById("view-all-plans");
 const cloudStatus = document.getElementById("cloud-status");
+const storageStatus = document.getElementById("storage-status");
+const exportStatus = document.getElementById("export-status");
 const dayCardTemplate = document.getElementById("day-card-template");
 let lastRenderedPlan = null;
 let supabaseClient = null;
 
-bootstrap();
+start();
+
+function start() {
+  try {
+    bootstrap();
+  } catch (error) {
+    console.error("TimeShifter 初始化失败", error);
+    reportFatalError(error);
+  }
+}
 
 function bootstrap() {
+  assertRequiredElements();
   populateTimezones();
   applyDefaults();
   restoreSavedPlan();
@@ -37,18 +51,84 @@ function bootstrap() {
   form.addEventListener("submit", handleSubmit);
   resetButton.addEventListener("click", resetForm);
   exportCalendarButton.addEventListener("click", handleExportCalendar);
-  savePlanButton.addEventListener("click", handleSavePlan);
+  savePlanButton.addEventListener("click", () => {
+    handleSavePlan();
+  });
   viewAllPlansButton.addEventListener("click", () => {
     window.location.href = "plans.html";
   });
 }
 
+function assertRequiredElements() {
+  const required = {
+    "planner-form": form,
+    "origin-timezone": originSelect,
+    "destination-timezone": destinationSelect,
+    "departure-datetime": departureInput,
+    "arrival-datetime": arrivalInput,
+    "sleep-time": sleepInput,
+    "wake-time": wakeInput,
+    "chronotype": chronotypeInput,
+    "prep-days": prepDaysInput,
+    "melatonin-ok": melatoninInput,
+    "summary-content": summaryContent,
+    timeline,
+    "reset-form": resetButton,
+    "export-calendar": exportCalendarButton,
+    "save-plan": savePlanButton,
+    "view-all-plans": viewAllPlansButton,
+    "cloud-status": cloudStatus,
+    "storage-status": storageStatus,
+    "export-status": exportStatus,
+  };
+
+  const missing = Object.keys(required).filter((id) => !required[id]);
+  if (missing.length > 0) {
+    throw new Error(`页面缺少必需元素：${missing.join(", ")}`);
+  }
+}
+
+function reportFatalError(error) {
+  const message = `页面初始化失败：${describeError(error)}`;
+  if (summaryContent) {
+    summaryContent.className = "empty-state warning";
+    summaryContent.textContent = message;
+  }
+  if (timeline) {
+    timeline.className = "timeline empty-state warning";
+    timeline.textContent = message;
+  }
+}
+
+function describeError(error) {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  if (error && typeof error === "object" && typeof error.message === "string" && error.message) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function setStatus(element, message) {
+  element.textContent = message;
+}
+
 function initSupabase() {
+  if (!window.supabase || typeof window.supabase.createClient !== "function") {
+    console.error("Supabase SDK 未加载，云同步功能不可用。");
+    cloudStatus.textContent = "云端脚本未加载，保存和查看云端计划不可用。";
+    savePlanButton.disabled = true;
+    return;
+  }
+
   try {
     supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
     cloudStatus.textContent = "已连接云端。";
   } catch (error) {
-    cloudStatus.textContent = "云端连接失败：" + error.message;
+    console.error("Supabase 初始化失败", error);
+    cloudStatus.textContent = "云端连接失败：" + describeError(error);
+    savePlanButton.disabled = true;
   }
 }
 
@@ -63,13 +143,20 @@ async function handleSavePlan() {
   }
 
   cloudStatus.textContent = "正在保存...";
-  const payload = buildCloudPlanPayload(lastRenderedPlan);
+  savePlanButton.disabled = true;
 
-  const { error } = await supabaseClient.from("plans").insert([payload]);
-  if (error) {
-    cloudStatus.textContent = `保存失败：${error.message}`;
-  } else {
+  try {
+    const payload = buildCloudPlanPayload(lastRenderedPlan);
+    const { error } = await supabaseClient.from("plans").insert([payload]);
+    if (error) {
+      throw new Error(describeError(error));
+    }
     cloudStatus.textContent = "已保存到云端！";
+  } catch (error) {
+    console.error("保存计划到云端失败", error);
+    cloudStatus.textContent = `保存失败：${describeError(error)}`;
+  } finally {
+    savePlanButton.disabled = false;
   }
 }
 
@@ -107,9 +194,7 @@ function buildCloudPlanPayload(plan) {
 
 function populateTimezones() {
   const guessedZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  const timeZones = typeof Intl.supportedValuesOf === "function"
-    ? Intl.supportedValuesOf("timeZone")
-    : fallbackTimezones();
+  const timeZones = listSupportedTimezones();
 
   const defaultDestination = pickDefaultDestination(guessedZone, timeZones);
 
@@ -160,6 +245,19 @@ function buildTimezoneOption(zone, selected) {
   return option;
 }
 
+function listSupportedTimezones() {
+  if (typeof Intl.supportedValuesOf !== "function") {
+    return fallbackTimezones();
+  }
+  try {
+    const zones = Intl.supportedValuesOf("timeZone");
+    return zones.length > 0 ? zones : fallbackTimezones();
+  } catch (error) {
+    console.warn("无法读取浏览器时区列表，使用内置列表", error);
+    return fallbackTimezones();
+  }
+}
+
 function fallbackTimezones() {
   return [
     "UTC",
@@ -189,46 +287,112 @@ function applyDefaults() {
   wakeInput.value = DEFAULT_WAKE;
 }
 
-function restoreSavedPlan() {
-  const raw = localStorage.getItem(STORAGE_KEY);
+function readStoredPlan() {
+  let raw;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY);
+  } catch (error) {
+    console.warn("无法读取本地存储", error);
+    setStatus(storageStatus, `浏览器本地存储不可用，本次输入不会被记住：${describeError(error)}`);
+    return null;
+  }
+
   if (!raw) {
+    return null;
+  }
+
+  let saved;
+  try {
+    saved = JSON.parse(raw);
+  } catch (error) {
+    console.warn("本地保存的计划无法解析，已清除", error);
+    setStatus(storageStatus, "本地保存的计划已损坏，已清除，请重新填写行程。");
+    clearStoredPlan();
+    return null;
+  }
+
+  if (!saved || typeof saved !== "object") {
+    console.warn("本地保存的计划格式不正确，已清除", saved);
+    clearStoredPlan();
+    return null;
+  }
+
+  return saved;
+}
+
+function clearStoredPlan() {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+    return true;
+  } catch (error) {
+    console.warn("无法清除本地保存的计划", error);
+    return false;
+  }
+}
+
+function restoreSavedPlan() {
+  const saved = readStoredPlan();
+  if (!saved) {
+    return;
+  }
+
+  if (saved.originTimezone && saved.destinationTimezone && saved.originTimezone === saved.destinationTimezone) {
+    clearStoredPlan();
+    return;
+  }
+
+  applySelectValue(originSelect, saved.originTimezone, "出发时区");
+  applySelectValue(destinationSelect, saved.destinationTimezone, "目的地时区");
+  applySelectValue(chronotypeInput, saved.chronotype, "晨型 / 夜型");
+  applySelectValue(prepDaysInput, saved.prepDays, "最多提前准备");
+  departureInput.value = saved.departureDatetime || departureInput.value;
+  arrivalInput.value = saved.arrivalDatetime || arrivalInput.value;
+  sleepInput.value = saved.sleepTime || sleepInput.value;
+  wakeInput.value = saved.wakeTime || wakeInput.value;
+  melatoninInput.checked = Boolean(saved.melatoninOk);
+
+  if (!saved.lastPlanInput || typeof saved.lastPlanInput !== "object") {
+    return;
+  }
+  if (saved.lastPlanInput.originTimezone === saved.lastPlanInput.destinationTimezone) {
     return;
   }
 
   try {
-    const saved = JSON.parse(raw);
-
-    if (saved.originTimezone && saved.destinationTimezone && saved.originTimezone === saved.destinationTimezone) {
-      localStorage.removeItem(STORAGE_KEY);
-      return;
-    }
-
-    originSelect.value = saved.originTimezone || originSelect.value;
-    destinationSelect.value = saved.destinationTimezone || destinationSelect.value;
-    departureInput.value = saved.departureDatetime || departureInput.value;
-    arrivalInput.value = saved.arrivalDatetime || arrivalInput.value;
-    sleepInput.value = saved.sleepTime || sleepInput.value;
-    wakeInput.value = saved.wakeTime || wakeInput.value;
-    chronotypeInput.value = saved.chronotype || chronotypeInput.value;
-    prepDaysInput.value = saved.prepDays || prepDaysInput.value;
-    melatoninInput.checked = Boolean(saved.melatoninOk);
-
-    if (saved.lastPlanInput) {
-      if (saved.lastPlanInput.originTimezone === saved.lastPlanInput.destinationTimezone) {
-        return;
-      }
-      const plan = buildPlan(saved.lastPlanInput);
-      renderPlan(plan);
-      lastRenderedPlan = plan;
-      setExportEnabled(true);
-    }
+    const plan = buildPlan(saved.lastPlanInput);
+    renderPlan(plan);
+    lastRenderedPlan = plan;
+    setExportEnabled(true);
   } catch (error) {
-    console.warn("Failed to restore saved plan", error);
+    console.warn("无法根据本地记录重建计划", error);
+    setStatus(
+      storageStatus,
+      `本地保存的计划已失效（${describeError(error)}），请确认行程后重新生成。`
+    );
+    setExportEnabled(false);
   }
 }
 
+function applySelectValue(select, value, fieldLabel) {
+  if (value === undefined || value === null || value === "") {
+    return;
+  }
+
+  const candidate = String(value);
+  const exists = Array.from(select.options).some((option) => option.value === candidate);
+  if (!exists) {
+    console.warn(`本地保存的${fieldLabel}“${candidate}”当前不可用，已保留默认值。`);
+    setStatus(storageStatus, `本地保存的${fieldLabel}“${candidate}”当前不可用，已恢复默认值。`);
+    return;
+  }
+
+  select.value = candidate;
+}
+
 function resetForm() {
-  localStorage.removeItem(STORAGE_KEY);
+  clearStoredPlan();
+  setStatus(storageStatus, "");
+  setStatus(exportStatus, "");
   applyDefaults();
   chronotypeInput.value = "balanced";
   prepDaysInput.value = "3";
@@ -261,19 +425,24 @@ function handleSubmit(event) {
     melatoninOk: melatoninInput.checked,
   };
 
+  setStatus(exportStatus, "");
+
   try {
     const plan = buildPlan(input);
     renderPlan(plan);
     lastRenderedPlan = plan;
     setExportEnabled(true);
-    persist(input);
   } catch (error) {
+    console.warn("生成计划失败", error);
     summaryContent.className = "empty-state warning";
-    summaryContent.textContent = error.message;
+    summaryContent.textContent = describeError(error);
     timeline.className = "timeline empty-state";
     timeline.textContent = "请先修正输入信息，然后重新生成计划。";
     setExportEnabled(false);
+    return;
   }
+
+  persist(input);
 }
 
 function persist(input) {
@@ -281,7 +450,14 @@ function persist(input) {
     ...input,
     lastPlanInput: input,
   };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    setStatus(storageStatus, "");
+  } catch (error) {
+    console.warn("无法保存输入到本地存储", error);
+    setStatus(storageStatus, `计划已生成，但未能保存到浏览器本地：${describeError(error)}`);
+  }
 }
 
 function setExportEnabled(enabled) {
@@ -417,6 +593,38 @@ function validateInput(input) {
   }
   if (!input.sleepTime || !input.wakeTime) {
     throw new Error("请填写平时的睡眠时间。");
+  }
+
+  assertValidTimezone(input.originTimezone, "出发时区");
+  assertValidTimezone(input.destinationTimezone, "目的地时区");
+  assertValidDatetimeLocal(input.departureDatetime, "出发时间");
+  assertValidDatetimeLocal(input.arrivalDatetime, "到达时间");
+  assertValidTime(input.sleepTime, "平时入睡时间");
+  assertValidTime(input.wakeTime, "平时起床时间");
+
+  if (!Number.isFinite(input.prepDays) || input.prepDays < 0) {
+    throw new Error("准备天数无效，请重新选择。");
+  }
+}
+
+function assertValidTimezone(timeZone, fieldLabel) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+  } catch (error) {
+    console.warn(`无法识别时区 ${timeZone}`, error);
+    throw new Error(`${fieldLabel}“${timeZone}”无法识别，请重新选择。`);
+  }
+}
+
+function assertValidDatetimeLocal(value, fieldLabel) {
+  if (!DATETIME_LOCAL_PATTERN.test(value)) {
+    throw new Error(`${fieldLabel}格式无效（${value}），请重新填写。`);
+  }
+}
+
+function assertValidTime(value, fieldLabel) {
+  if (!TIME_PATTERN.test(value)) {
+    throw new Error(`${fieldLabel}格式无效（${value}），请使用 HH:MM 格式。`);
   }
 }
 
@@ -1138,23 +1346,35 @@ function parseWindow(value) {
 
 function handleExportCalendar() {
   if (!lastRenderedPlan) {
+    setStatus(exportStatus, "请先生成计划再导出日历。");
     return;
   }
 
-  const ics = buildIcsCalendar(lastRenderedPlan);
-  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = buildIcsFilename(lastRenderedPlan.summary.travelDate);
-  document.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  setStatus(exportStatus, "");
+  let url = null;
+
+  try {
+    const ics = buildIcsCalendar(lastRenderedPlan);
+    const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+    url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = buildIcsFilename(lastRenderedPlan.summary.travelDate);
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } catch (error) {
+    console.error("导出日历失败", error);
+    setStatus(exportStatus, `导出日历失败：${describeError(error)}`);
+  } finally {
+    if (url) {
+      URL.revokeObjectURL(url);
+    }
+  }
 }
 
 function buildIcsFilename(travelDateText) {
-  const safeDate = travelDateText.replace(/[^\d]/g, "").slice(0, 8) || "plan";
+  const safeDate = String(travelDateText || "").replace(/[^\d]/g, "").slice(0, 8) || "plan";
   return `timeshifter-${safeDate}.ics`;
 }
 
@@ -1716,6 +1936,10 @@ function toDatetimeLocal(date) {
 }
 
 function zonedDateTimeToUtc(datetimeLocal, timeZone) {
+  if (typeof datetimeLocal !== "string" || !DATETIME_LOCAL_PATTERN.test(datetimeLocal)) {
+    throw new Error(`无法解析日期时间“${datetimeLocal}”，预期格式为 YYYY-MM-DDTHH:MM。`);
+  }
+
   const [datePart, timePart] = datetimeLocal.split("T");
   const [year, month, day] = datePart.split("-").map(Number);
   const [hour, minute] = timePart.split(":").map(Number);
@@ -1740,18 +1964,20 @@ function getOffsetMinutes(timeZone, date) {
     timeZoneName: "shortOffset",
   });
   const timeZonePart = formatter.formatToParts(date).find((part) => part.type === "timeZoneName");
-  const offset = timeZonePart ? timeZonePart.value : "GMT+0";
-  return parseOffset(offset);
+  if (!timeZonePart) {
+    throw new Error(`当前浏览器无法读取时区“${timeZone}”的 UTC 偏移，无法生成准确计划。`);
+  }
+  return parseOffset(timeZonePart.value, timeZone);
 }
 
-function parseOffset(text) {
+function parseOffset(text, timeZone) {
   if (text === "GMT" || text === "UTC") {
     return 0;
   }
 
   const match = text.match(/([+-])(\d{1,2})(?::?(\d{2}))?/);
   if (!match) {
-    return 0;
+    throw new Error(`无法解析时区“${timeZone}”的 UTC 偏移（${text}）。`);
   }
 
   const sign = match[1] === "-" ? -1 : 1;
@@ -1813,8 +2039,11 @@ function getDirectionText(direction) {
 }
 
 function toMinutes(timeValue) {
-  const [hour, minute] = timeValue.split(":").map(Number);
-  return hour * 60 + minute;
+  const match = typeof timeValue === "string" ? timeValue.match(/^(\d{1,2}):(\d{2})$/) : null;
+  if (!match) {
+    throw new Error(`无法解析时间“${timeValue}”，预期格式为 HH:MM。`);
+  }
+  return Number(match[1]) * 60 + Number(match[2]);
 }
 
 function minutesToTime(totalMinutes) {
