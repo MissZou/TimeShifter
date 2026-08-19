@@ -911,6 +911,10 @@ body::before {
   color: var(--danger);
 }
 
+.fine-print:empty {
+  display: none;
+}
+
 @keyframes rise {
   from {
     opacity: 0;
