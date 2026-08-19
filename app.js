@@ -1,9 +1,8 @@
 const STORAGE_KEY = "timeshifter-web-plan";
 const DEFAULT_WAKE = "07:00";
 const DEFAULT_SLEEP = "23:00";
-const SUPABASE_URL = "https://jtnxxcjsmxlpzptybral.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0bnh4Y2pzbXhscHpwdHlicmFsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUzNzM3ODUsImV4cCI6MjA5MDk0OTc4NX0.Aj0w5aJx9G-NDP7nVhIWwWdnF3toBC-LN17AsnzhZHM";
-const CLOUD_SYNC_KEY = "test-001";
+const SUPABASE_CONFIG = window.TIMESHIFTER_SUPABASE || {};
+const MAX_PREP_DAYS = 7;
 
 const form = document.getElementById("planner-form");
 const originSelect = document.getElementById("origin-timezone");
@@ -45,7 +44,7 @@ function bootstrap() {
 
 function initSupabase() {
   try {
-    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    supabaseClient = window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey);
     cloudStatus.textContent = "已连接云端。";
   } catch (error) {
     cloudStatus.textContent = "云端连接失败：" + error.message;
@@ -257,7 +256,7 @@ function handleSubmit(event) {
     sleepTime: sleepInput.value,
     wakeTime: wakeInput.value,
     chronotype: chronotypeInput.value,
-    prepDays: Number(prepDaysInput.value),
+    prepDays: Number.parseInt(prepDaysInput.value, 10),
     melatoninOk: melatoninInput.checked,
   };
 
@@ -412,12 +411,44 @@ function validateInput(input) {
   if (!input.originTimezone || !input.destinationTimezone) {
     throw new Error("请选择出发和目的地时区。");
   }
+  if (!isSupportedTimezone(input.originTimezone) || !isSupportedTimezone(input.destinationTimezone)) {
+    throw new Error("时区无效，请重新选择出发和目的地时区。");
+  }
   if (!input.departureDatetime || !input.arrivalDatetime) {
     throw new Error("请完整填写出发和到达时间。");
+  }
+  if (!isDatetimeLocalValue(input.departureDatetime) || !isDatetimeLocalValue(input.arrivalDatetime)) {
+    throw new Error("出发或到达时间格式无效。");
   }
   if (!input.sleepTime || !input.wakeTime) {
     throw new Error("请填写平时的睡眠时间。");
   }
+  if (!isTimeValue(input.sleepTime) || !isTimeValue(input.wakeTime)) {
+    throw new Error("睡眠或起床时间格式无效。");
+  }
+  if (!Number.isFinite(input.prepDays) || input.prepDays < 0 || input.prepDays > MAX_PREP_DAYS) {
+    throw new Error(`准备天数需要是 0 到 ${MAX_PREP_DAYS} 之间的数字。`);
+  }
+}
+
+function isSupportedTimezone(zone) {
+  if (typeof zone !== "string" || !zone) {
+    return false;
+  }
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function isDatetimeLocalValue(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value);
+}
+
+function isTimeValue(value) {
+  return typeof value === "string" && /^\d{2}:\d{2}(:\d{2})?$/.test(value);
 }
 
 function renderPlan(plan) {

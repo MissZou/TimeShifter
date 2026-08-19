@@ -1,6 +1,4 @@
-const SUPABASE_URL = "https://jtnxxcjsmxlpzptybral.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0bnh4Y2pzbXhscHpwdHlicmFsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUzNzM3ODUsImV4cCI6MjA5MDk0OTc4NX0.Aj0w5aJx9G-NDP7nVhIWwWdnF3toBC-LN17AsnzhZHM";
-const CLOUD_SYNC_KEY = "test-001";
+const SUPABASE_CONFIG = window.TIMESHIFTER_SUPABASE || {};
 
 const plansStatus = document.getElementById("plans-status");
 const plansList = document.getElementById("plans-list");
@@ -18,7 +16,7 @@ function bootstrapPlansPage() {
   refreshPlansButton.addEventListener("click", loadPlans);
 
   try {
-    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    supabaseClient = window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey);
     loadPlans();
   } catch (error) {
     plansStatus.textContent = "云端连接失败：" + error.message;
@@ -51,7 +49,7 @@ async function loadPlans() {
     return;
   }
 
-  plansStatus.innerHTML = "";
+  plansStatus.replaceChildren();
   const badge = document.createElement("span");
   badge.className = "plan-count-badge";
   badge.textContent = `共 ${data.length} 份计划`;
@@ -65,10 +63,18 @@ function renderEmpty(title, description) {
   plansList.replaceChildren();
   const box = document.createElement("div");
   box.className = "plans-empty";
-  box.innerHTML = `
-    <div class="plans-empty-icon">✈</div>
-    <p class="plans-empty-text"><strong>${title}</strong><br>${description}</p>
-  `;
+
+  const icon = document.createElement("div");
+  icon.className = "plans-empty-icon";
+  icon.textContent = "✈";
+
+  const text = document.createElement("p");
+  text.className = "plans-empty-text";
+  const strong = document.createElement("strong");
+  strong.textContent = title;
+  text.append(strong, document.createElement("br"), document.createTextNode(description));
+
+  box.append(icon, text);
   plansList.append(box);
 }
 
@@ -101,7 +107,14 @@ function createPlanCard(item, index) {
     route.className = "plan-item-route";
     const originCity = timezoneCityLabel(meta.originTimezone);
     const destCity = timezoneCityLabel(meta.destinationTimezone);
-    route.innerHTML = `<span>${originCity}</span><span class="plan-item-route-arrow">→</span><span>${destCity}</span>`;
+    const originNode = document.createElement("span");
+    originNode.textContent = originCity;
+    const arrow = document.createElement("span");
+    arrow.className = "plan-item-route-arrow";
+    arrow.textContent = "→";
+    const destNode = document.createElement("span");
+    destNode.textContent = destCity;
+    route.append(originNode, arrow, destNode);
     top.append(route);
   }
 
@@ -126,7 +139,7 @@ function createPlanCard(item, index) {
 }
 
 function timezoneCityLabel(zone) {
-  if (!zone) return "未知";
+  if (typeof zone !== "string" || !zone) return "未知";
   const parts = zone.split("/");
   const city = parts[parts.length - 1] || zone;
   return city.replaceAll("_", " ");
@@ -191,6 +204,6 @@ function formatDays(value) {
 }
 
 function simplifyContent(raw) {
-  const lines = raw.split("\n").filter(Boolean);
+  const lines = String(raw).split("\n").filter(Boolean);
   return lines.join("\n");
 }
