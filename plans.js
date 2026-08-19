@@ -9,7 +9,9 @@ const refreshPlansButton = document.getElementById("refresh-plans");
 
 let supabaseClient = null;
 
-bootstrapPlansPage();
+if (document.getElementById("plans-list")) {
+  bootstrapPlansPage();
+}
 
 function bootstrapPlansPage() {
   backHomeButton.addEventListener("click", () => {
@@ -194,3 +196,20 @@ function simplifyContent(raw) {
   const lines = raw.split("\n").filter(Boolean);
   return lines.join("\n");
 }
+
+globalThis.plansPageInternals = {
+  loadPlans,
+  renderEmpty,
+  createPlanCard,
+  createPill,
+  timezoneCityLabel,
+  getDirectionIcon,
+  formatDate,
+  formatDirection,
+  formatHours,
+  formatDays,
+  simplifyContent,
+  setSupabaseClient(client) {
+    supabaseClient = client;
+  },
+};
